@@ -5,8 +5,8 @@ langchain-core
 langchain-text-splitters
 langchain-huggingface
 sentence-transformers
-pinecone
-langchain-pinecone
+pinecone>=6.0.0,<8.0.0
+langchain-pinecone>=0.2.13
 langchain-groq
 langchain-openai
 langchain-tavily
