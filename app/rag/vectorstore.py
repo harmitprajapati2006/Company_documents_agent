@@ -2,9 +2,25 @@ import os
 import time
 from typing import List, Optional
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_pinecone import PineconeVectorStore
 from pinecone import Pinecone, ServerlessSpec
 from app.core.config import settings
+
+
+class _FastEmbedWrapper(Embeddings):
+    """Lightweight ONNX-based embedding wrapper (fits well under 512 MB RAM)."""
+
+    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
+        from fastembed import TextEmbedding
+        self._model = TextEmbedding(model_name=model_name)
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [vec.tolist() for vec in self._model.embed(texts)]
+
+    def embed_query(self, text: str) -> List[float]:
+        return next(self._model.embed([text])).tolist()
+
 
 def get_embeddings():
     """Initializes embeddings based on environment configuration."""
@@ -15,8 +31,14 @@ def get_embeddings():
             model=settings.EMBEDDING_MODEL,
             openai_api_key=settings.OPENAI_API_KEY,
         )
-    
-    # Default to fast, local, high-performance HuggingFace embeddings (384-dim)
+
+    # Prefer lightweight FastEmbed (ONNX Runtime, no PyTorch/CUDA) for 384-dim MiniLM
+    try:
+        return _FastEmbedWrapper(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    except ImportError:
+        pass
+
+    # Fallback to local HuggingFaceEmbeddings if installed (e.g. local dev venv)
     from langchain_huggingface import HuggingFaceEmbeddings
     try:
         return HuggingFaceEmbeddings(
@@ -32,12 +54,18 @@ def get_embeddings():
 
 class VectorStoreManager:
     def __init__(self):
-        self.embeddings = get_embeddings()
+        self._embeddings = None
         self.index_name = settings.PINECONE_INDEX_NAME
         self.namespace = settings.PINECONE_NAMESPACE
         self._pc: Optional[Pinecone] = None
         self._vectorstore: Optional[PineconeVectorStore] = None
         self._retriever = None
+
+    @property
+    def embeddings(self):
+        if self._embeddings is None:
+            self._embeddings = get_embeddings()
+        return self._embeddings
 
     @property
     def pc(self) -> Pinecone:
